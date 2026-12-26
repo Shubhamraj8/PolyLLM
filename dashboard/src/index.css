@@ -1,82 +1,49 @@
 @import "tailwindcss";
 
+/* Control-panel palette. groq / gemini / bad are validated together for colour-blind separation on --color-panel. */
+@theme {
+  --font-sans: 'B612', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-ground: #152422;
+  --color-panel: #1c2f2c;
+  --color-raised: #28403c;
+  --color-line: #35504b;
+  --color-muted: #a9beb7;
+  --color-ink: #ecf3f0;
+
+  --color-groq: #c65fb0;
+  --color-gemini: #4a90e2;
+
+  --color-good: #4cc38a;
+  --color-warn: #e6b840;
+  --color-bad: #e8542f;
+}
+
 @layer base {
+  html {
+    color-scheme: dark;
+  }
   body {
-    background-color: #0e0f14;
-    color: #f4f4f6;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    letter-spacing: -0.01em;
+    @apply bg-ground text-ink font-sans text-sm antialiased;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
   }
 }
 
-/* ── Font utilities ── */
-.font-sans-ui {
-  font-family: 'Plus Jakarta Sans', sans-serif;
-}
-
-.font-mono-code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-}
-
-/* ── Card base ── */
-.finpoint-card {
-  background-color: #181a20;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 20px;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.finpoint-card:hover {
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-/* ── Pill nav ── */
-.finpoint-pill-active {
-  background-color: #2b2d37;
-  color: #ffffff;
-  font-weight: 600;
-}
-
-.finpoint-pill-inactive {
-  background-color: transparent;
-  color: #6b7280;
-  font-weight: 500;
-}
-
-.finpoint-pill-inactive:hover {
-  color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.05);
-}
-
-/* ── Resq.io Bubble Overlap Effect ── */
-.bubble-overlap {
-  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.4));
-}
-
-/* ── Progress bar diagonal stripe (Resq.io "Reports" bar) ── */
-.stripe-pattern {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(255, 255, 255, 0.12) 0px,
-    rgba(255, 255, 255, 0.12) 3px,
-    transparent 3px,
-    transparent 8px
-  );
-}
-
-/* ── Scrollbar ── */
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: #0e0f14; }
-::-webkit-scrollbar-thumb { background: #252732; border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: #363948; }
-
-/* ── Animate in ── */
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-.animate-fade-in {
-  animation: fadeIn 0.2s ease forwards;
+@layer components {
+  .btn {
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line px-3 text-[13px] whitespace-nowrap transition-colors hover:bg-raised disabled:opacity-50 disabled:hover:bg-transparent;
+  }
+  .btn-primary {
+    @apply border-ink bg-ink font-bold text-ground hover:bg-white disabled:hover:bg-ink;
+  }
+  .field {
+    @apply min-h-9 rounded-md border border-line bg-panel px-3 text-[13px] text-ink placeholder:text-muted;
+  }
 }

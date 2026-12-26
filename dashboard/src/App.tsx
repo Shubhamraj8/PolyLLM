@@ -1,162 +1,125 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Header } from './components/Header'
 import { OverviewCards } from './components/OverviewCards'
-import { CircuitBreakerCards } from './components/CircuitBreakerCards'
+import { RoutingPanel } from './components/RoutingPanel'
 import { AuditLogTable } from './components/AuditLogTable'
 import { ConfigPanel } from './components/ConfigPanel'
 import { fetchStats, getMockStats } from './api'
 import type { GatewayStatsResponse } from './types'
 
-export function App() {
-  const [baseUrl, setBaseUrl] = useState('http://localhost:8000')
-  const [apiKey, setApiKey] = useState('dev-key')
-  const [isAutoRefresh, setIsAutoRefresh] = useState(true)
-  const [refreshIntervalSecs, setRefreshIntervalSecs] = useState(5)
-  const [activeTab, setActiveTab] = useState<'overview' | 'breakers' | 'analytics' | 'audits' | 'config'>('overview')
+export type Tab = 'overview' | 'config'
 
-  const [stats, setStats] = useState<GatewayStatsResponse>(getMockStats())
+const SAMPLE = getMockStats()
+// The built dashboard is served by the gateway itself, so it talks to its own origin.
+const DEFAULT_URL = import.meta.env.DEV ? 'http://localhost:8000' : window.location.origin
+
+export function App() {
+  const [connection, setConnection] = useState({ baseUrl: DEFAULT_URL, apiKey: 'dev-key' })
+  const [refreshSecs, setRefreshSecs] = useState(5)
+  const [tab, setTab] = useState<Tab>('overview')
+
+  const [live, setLive] = useState<GatewayStatsResponse | null>(null)
+  const [demo, setDemo] = useState<GatewayStatsResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [isFetching, setIsFetching] = useState(false)
-  const [isMockData, setIsMockData] = useState(false)
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null)
+
+  const stats = demo ?? live ?? SAMPLE
+  const isDemo = demo !== null
 
   const loadData = useCallback(async () => {
     setIsFetching(true)
     try {
-      const data = await fetchStats(baseUrl, apiKey)
-      setStats(data)
-      setIsMockData(false)
-      setLastUpdated(new Date().toISOString())
+      setLive(await fetchStats(connection.baseUrl, connection.apiKey))
+      setError(null)
     } catch (err) {
-      setIsMockData(true)
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsFetching(false)
     }
-  }, [baseUrl, apiKey])
+  }, [connection])
 
   useEffect(() => {
+    if (isDemo) return
     loadData()
-  }, [loadData])
-
-  useEffect(() => {
-    if (!isAutoRefresh) return
-    const interval = setInterval(() => {
-      loadData()
-    }, refreshIntervalSecs * 1000)
-
+    if (!refreshSecs) return
+    const interval = setInterval(loadData, refreshSecs * 1000)
     return () => clearInterval(interval)
-  }, [isAutoRefresh, refreshIntervalSecs, loadData])
+  }, [isDemo, refreshSecs, loadData])
 
-  const handleSimulateErrorSpike = (provider: string) => {
-    setStats((prev) => ({
-      ...prev,
-      circuit_breakers: {
-        ...prev.circuit_breakers,
-        [provider]: {
-          ...prev.circuit_breakers[provider],
-          state: 'OPEN',
-          failure_count: prev.circuit_breakers[provider]?.failure_threshold || 5,
-          opened_at: Date.now() / 1000,
-        },
-      },
-    }))
+  const handleConnect = (next: typeof connection) => {
+    setLive(null)
+    setDemo(null)
+    setError(null)
+    setConnection(next)
   }
 
-  const handleResetBreaker = (provider: string) => {
-    setStats((prev) => ({
-      ...prev,
+  // Demo only: the gateway has no endpoint to force a breaker.
+  const simulateBreaker = (provider: string, state: 'OPEN' | 'CLOSED') => {
+    const breaker = stats.circuit_breakers[provider]
+    setDemo({
+      ...stats,
       circuit_breakers: {
-        ...prev.circuit_breakers,
+        ...stats.circuit_breakers,
         [provider]: {
-          ...prev.circuit_breakers[provider],
-          state: 'CLOSED',
-          failure_count: 0,
-          opened_at: null,
+          ...breaker,
+          state,
+          failure_count: state === 'OPEN' ? breaker.failure_threshold : 0,
+          opened_at: state === 'OPEN' ? Date.now() / 1000 : null,
         },
       },
-    }))
+    })
+  }
+
+  const status = isDemo ? 'demo' : error ? 'offline' : live ? 'live' : 'connecting'
+
+  let notice: string | null = null
+  if (isDemo) {
+    notice = 'Demo mode with sample data. Trip a breaker to see how routing reacts. Nothing here reaches the gateway.'
+  } else if (error && live) {
+    notice = `Lost the gateway (${error}). Showing data from ${new Date(live.timestamp).toLocaleTimeString()}.`
+  } else if (error) {
+    notice = `Can't load data from ${connection.baseUrl} (${error}). Showing sample data. Check the URL and API key under Connection.`
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0c10] text-white font-sans-ui flex flex-col antialiased">
-      {/* FinPoint Header Navigation */}
+    <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-4 sm:px-8">
       <Header
-        baseUrl={baseUrl}
-        setBaseUrl={setBaseUrl}
-        apiKey={apiKey}
-        setApiKey={setApiKey}
-        isLiveMode={!isMockData}
-        isAutoRefresh={isAutoRefresh}
-        setIsAutoRefresh={setIsAutoRefresh}
-        refreshIntervalSecs={refreshIntervalSecs}
-        setRefreshIntervalSecs={setRefreshIntervalSecs}
+        connection={connection}
+        onConnect={handleConnect}
+        refreshSecs={refreshSecs}
+        setRefreshSecs={setRefreshSecs}
         onRefresh={loadData}
         isFetching={isFetching}
-        isMockData={isMockData}
-        lastUpdated={lastUpdated}
-        onToggleMockMode={() => setIsMockData(!isMockData)}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        breakerCount={Object.keys(stats.circuit_breakers).length}
-        overview={stats.overview}
+        status={status}
+        lastUpdated={live?.timestamp}
+        onToggleDemo={() => setDemo(isDemo ? null : getMockStats())}
+        tab={tab}
+        setTab={setTab}
       />
 
+      <div role="status">
+        {notice && <p className="mb-8 rounded-md bg-raised px-4 py-3 text-[13px] leading-relaxed">{notice}</p>}
+      </div>
 
-      {/* Main Container Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-8">
-        {/* Tab 1: Overview */}
-        {activeTab === 'overview' && (
-          <div className="space-y-8 animate-in fade-in duration-200">
+      <main className="flex-1 pb-16">
+        {status === 'connecting' ? (
+          <p className="text-muted">Connecting to {connection.baseUrl}</p>
+        ) : tab === 'overview' ? (
+          <div className="space-y-14">
+            <RoutingPanel stats={stats} onSimulate={isDemo ? simulateBreaker : undefined} />
             <OverviewCards overview={stats.overview} audits={stats.recent_audits} />
-
-            <div className="space-y-4 pt-2">
-              <h3 className="text-lg font-bold text-white tracking-tight">
-                Circuit Breakers & Provider Health
-              </h3>
-              <CircuitBreakerCards
-                circuitBreakers={stats.circuit_breakers}
-                onSimulateErrorSpike={handleSimulateErrorSpike}
-                onResetBreaker={handleResetBreaker}
-              />
-            </div>
-
             <AuditLogTable audits={stats.recent_audits} />
           </div>
-        )}
-
-        {/* Tab 2: Config */}
-        {activeTab === 'config' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <div>
-              <h2 className="text-xl font-bold text-white tracking-tight">
-                Config Management & Hot-Reload
-              </h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                View active gateway configuration and trigger zero-downtime hot-reloads via POST /admin/reload.
-              </p>
-            </div>
-            <ConfigPanel
-              config={stats.config}
-              baseUrl={baseUrl}
-              apiKey={apiKey}
-              onReloadSuccess={loadData}
-            />
-          </div>
+        ) : (
+          <ConfigPanel
+            config={stats.config}
+            baseUrl={connection.baseUrl}
+            apiKey={connection.apiKey}
+            isDemo={isDemo}
+            onReloadSuccess={loadData}
+          />
         )}
       </main>
-
-      {/* Footer */}
-      <footer className="border-t border-white/5 px-6 py-5 mt-auto text-xs text-zinc-500 bg-[#0e0f14]">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 font-sans-ui">
-          <span>PolyLLM Gateway Admin Dashboard © 2026</span>
-          <div className="flex items-center gap-4 font-mono-code text-[11px]">
-            <span>FastAPI Engine</span>
-            <span>•</span>
-            <span>Redis 7.4</span>
-            <span>•</span>
-            <span>React + Vite</span>
-          </div>
-        </div>
-      </footer>
     </div>
   )
 }

@@ -28,8 +28,8 @@ export interface AuditEntry {
   ip: string
   api_key_prefix: string
   model_requested: string
-  provider_used: string
-  model_used: string
+  provider_used: string | null
+  model_used: string | null
   fallback_triggered: boolean
   providers_tried: string[]
   status: string

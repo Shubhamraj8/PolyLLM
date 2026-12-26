@@ -1,5 +1,26 @@
-import type { GatewayStatsResponse } from './types'
+import type { AuditEntry, GatewayStatsResponse } from './types'
 
+// Sample requests, newest first: [seconds ago, model asked for, provider that answered, latency ms, tokens]
+const SAMPLE_REQUESTS: [number, string, 'groq' | 'gemini' | null, number, number][] = [
+  [12, 'gpt-4', 'groq', 215, 205],
+  [45, 'gpt-4', 'gemini', 480, 530],
+  [90, 'gpt-3.5-turbo', 'groq', 142, 105],
+  [118, 'gpt-3.5-turbo', 'groq', 156, 98],
+  [164, 'gpt-4', 'groq', 231, 340],
+  [201, 'gpt-4', 'gemini', 512, 610],
+  [239, 'gpt-4', null, 1240, 0],
+  [252, 'gpt-4', 'gemini', 655, 720],
+  [310, 'gpt-3.5-turbo', 'groq', 138, 90],
+  [366, 'gpt-4', 'groq', 224, 260],
+  [402, 'gpt-3.5-turbo', 'groq', 149, 121],
+  [455, 'gpt-4', 'groq', 208, 198],
+  [498, 'gpt-4', 'groq', 262, 415],
+  [540, 'gpt-3.5-turbo', 'groq', 133, 84],
+  [603, 'gpt-4', 'gemini', 437, 388],
+  [655, 'gpt-4', 'groq', 219, 230],
+  [702, 'gpt-3.5-turbo', 'groq', 151, 112],
+  [748, 'gpt-4', 'groq', 243, 301],
+]
 
 export async function fetchStats(
   baseUrl: string,
@@ -43,12 +64,32 @@ export async function reloadConfig(
 
 export function getMockStats(): GatewayStatsResponse {
   const now = new Date().toISOString()
+  const audits = SAMPLE_REQUESTS.map(([secondsAgo, model, provider, latency, tokens], i): AuditEntry => ({
+    request_id: `req-sample-${String(i + 1).padStart(2, '0')}`,
+    timestamp: new Date(Date.now() - secondsAgo * 1000).toISOString(),
+    ip: '5e884898da280471',
+    api_key_prefix: 'dev-key...',
+    model_requested: model,
+    provider_used: provider,
+    model_used: provider && (provider === 'groq' ? 'mixtral-8x7b-32768' : 'gemini-1.5-flash'),
+    fallback_triggered: provider !== 'groq',
+    providers_tried: provider === 'groq' ? ['groq'] : ['groq', 'gemini'],
+    status: provider ? 'success' : 'failed',
+    http_status: provider ? 200 : 503,
+    latency_ms: latency,
+    prompt_tokens: Math.round(tokens * 0.6),
+    completion_tokens: tokens - Math.round(tokens * 0.6),
+    total_tokens: tokens,
+    estimated_cost_usd: provider === 'gemini' ? tokens * 1.5e-7 : 0,
+    error: provider ? null : 'All providers failed',
+  }))
+  const failed = audits.filter(a => a.status === 'failed').length
   return {
     overview: {
-      total_requests_recorded: 1248,
+      total_requests_recorded: audits.length,
       total_cost_usd: 0.04182,
-      error_rate_percent: 1.6,
-      avg_latency_ms: 245.8,
+      error_rate_percent: (failed / audits.length) * 100,
+      avg_latency_ms: audits.reduce((sum, a) => sum + a.latency_ms, 0) / audits.length,
       total_tokens: 458200,
     },
     circuit_breakers: {
@@ -104,62 +145,7 @@ export function getMockStats(): GatewayStatsResponse {
         per_ip: { requests: 200, window_seconds: 60 },
       },
     },
-    recent_audits: [
-      {
-        request_id: 'req-8f4b12c9',
-        timestamp: new Date(Date.now() - 1000 * 12).toISOString(),
-        ip: '192.168.1.10',
-        api_key_prefix: 'dev-key...',
-        model_requested: 'gpt-4',
-        provider_used: 'groq',
-        model_used: 'mixtral-8x7b-32768',
-        fallback_triggered: false,
-        providers_tried: ['groq'],
-        status: 'success',
-        http_status: 200,
-        latency_ms: 215,
-        prompt_tokens: 120,
-        completion_tokens: 85,
-        total_tokens: 205,
-        estimated_cost_usd: 0.0,
-      },
-      {
-        request_id: 'req-7a2e99f1',
-        timestamp: new Date(Date.now() - 1000 * 45).toISOString(),
-        ip: '192.168.1.14',
-        api_key_prefix: 'dev-key...',
-        model_requested: 'gpt-4',
-        provider_used: 'gemini',
-        model_used: 'gemini-1.5-flash',
-        fallback_triggered: true,
-        providers_tried: ['groq', 'gemini'],
-        status: 'success',
-        http_status: 200,
-        latency_ms: 480,
-        prompt_tokens: 350,
-        completion_tokens: 180,
-        total_tokens: 530,
-        estimated_cost_usd: 0.00008,
-      },
-      {
-        request_id: 'req-5c1d33a8',
-        timestamp: new Date(Date.now() - 1000 * 90).toISOString(),
-        ip: '10.0.0.5',
-        api_key_prefix: 'dev-key...',
-        model_requested: 'gpt-3.5-turbo',
-        provider_used: 'groq',
-        model_used: 'llama-3.1-8b-instant',
-        fallback_triggered: false,
-        providers_tried: ['groq'],
-        status: 'success',
-        http_status: 200,
-        latency_ms: 142,
-        prompt_tokens: 45,
-        completion_tokens: 60,
-        total_tokens: 105,
-        estimated_cost_usd: 0.0,
-      },
-    ],
+    recent_audits: audits,
     timestamp: now,
   }
 }

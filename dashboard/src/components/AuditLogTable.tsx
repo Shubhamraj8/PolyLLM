@@ -1,273 +1,223 @@
 import React, { useState, useMemo } from 'react'
-import { Search, Database, Download, Filter } from 'lucide-react'
+import { Download } from 'lucide-react'
 import type { AuditEntry } from '../types'
+import { providerColor, providerName } from '../providers'
 import { Dropdown } from './Dropdown'
 
 interface AuditLogTableProps {
   audits: AuditEntry[]
 }
 
+const PER_PAGE = 10
+
+const SORTS = {
+  timestamp: (a: AuditEntry) => new Date(a.timestamp || 0).getTime(),
+  latency: (a: AuditEntry) => a.latency_ms,
+  tokens: (a: AuditEntry) => a.total_tokens || 0,
+  cost: (a: AuditEntry) => a.estimated_cost_usd || 0,
+}
+type SortCol = keyof typeof SORTS
+
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All', test: () => true },
+  { id: 'success', label: 'Succeeded', test: (a: AuditEntry) => isSuccess(a) },
+  { id: 'error', label: 'Failed', test: (a: AuditEntry) => !isSuccess(a) },
+] as const
+
+const isSuccess = (a: AuditEntry) => a.http_status >= 200 && a.http_status < 300
+
+const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
+
+const SortHeader: React.FC<{
+  label: string
+  active: boolean
+  dir: 'asc' | 'desc'
+  onSort: () => void
+  numeric?: boolean
+}> = ({ label, active, dir, onSort, numeric }) => (
+  <th scope="col" aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined} className={`px-3 font-normal ${numeric ? 'text-right' : ''}`}>
+    <button onClick={onSort} className={`inline-flex min-h-10 items-center gap-1 hover:text-ink ${numeric ? 'flex-row-reverse' : ''} ${active ? 'text-ink' : ''}`}>
+      {label}
+      <span aria-hidden="true" className="w-3">{active ? (dir === 'asc' ? '↑' : '↓') : ''}</span>
+    </button>
+  </th>
+)
+
 export const AuditLogTable: React.FC<AuditLogTableProps> = ({ audits }) => {
   const [searchTerm, setSearchTerm] = useState('')
-  const [filterProvider, setFilterProvider] = useState<string>('all')
-  const [filterStatus, setFilterStatus] = useState<'all' | 'success' | 'error'>('all')
-  const [sortCol, setSortCol] = useState<'timestamp' | 'latency' | 'tokens' | 'cost'>('timestamp')
+  const [filterProvider, setFilterProvider] = useState('all')
+  const [filterStatus, setFilterStatus] = useState<(typeof STATUS_FILTERS)[number]['id']>('all')
+  const [sortCol, setSortCol] = useState<SortCol>('timestamp')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [page, setPage] = useState(1)
-  const perPage = 10
 
-  const providers = useMemo(() => Array.from(new Set(audits.map(a => a.provider_used).filter(Boolean))), [audits])
+  const providers = useMemo(() => [...new Set(audits.flatMap(a => a.provider_used ?? []))], [audits])
 
-  const handleSort = (col: typeof sortCol) => {
-    if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
+  const handleSort = (col: SortCol) => {
+    if (sortCol === col) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
     else { setSortCol(col); setSortDir('desc') }
     setPage(1)
   }
 
+  // Everything but the status filter, so the status buttons can show their counts.
+  const matching = useMemo(() => {
+    const q = searchTerm.toLowerCase()
+    return audits.filter(a =>
+      (filterProvider === 'all' || a.provider_used === filterProvider) &&
+      [a.request_id, a.model_requested, a.provider_used, a.ip].some(field => (field || '').toLowerCase().includes(q))
+    )
+  }, [audits, searchTerm, filterProvider])
+
   const filtered = useMemo(() => {
-    return audits
-      .filter(log => {
-        const q = searchTerm.toLowerCase()
-        const matchSearch = !q ||
-          (log.request_id || '').toLowerCase().includes(q) ||
-          (log.model_requested || '').toLowerCase().includes(q) ||
-          (log.provider_used || '').toLowerCase().includes(q) ||
-          (log.ip || '').includes(q)
-        const matchProvider = filterProvider === 'all' || log.provider_used === filterProvider
-        const isSuccess = log.http_status >= 200 && log.http_status < 300
-        const matchStatus =
-          filterStatus === 'all' ||
-          (filterStatus === 'success' && isSuccess) ||
-          (filterStatus === 'error' && !isSuccess)
-        return matchSearch && matchProvider && matchStatus
-      })
-      .sort((a, b) => {
-        let av: number, bv: number
-        switch (sortCol) {
-          case 'latency':  av = a.latency_ms;           bv = b.latency_ms;           break
-          case 'tokens':   av = a.total_tokens || 0;    bv = b.total_tokens || 0;    break
-          case 'cost':     av = a.estimated_cost_usd || 0; bv = b.estimated_cost_usd || 0; break
-          default:         av = new Date(a.timestamp || 0).getTime(); bv = new Date(b.timestamp || 0).getTime()
-        }
-        return sortDir === 'asc' ? av - bv : bv - av
-      })
-  }, [audits, searchTerm, filterProvider, filterStatus, sortCol, sortDir])
+    const value = SORTS[sortCol]
+    return matching
+      .filter(STATUS_FILTERS.find(f => f.id === filterStatus)!.test)
+      .sort((a, b) => (sortDir === 'asc' ? value(a) - value(b) : value(b) - value(a)))
+  }, [matching, filterStatus, sortCol, sortDir])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage))
-  const paged = filtered.slice((page - 1) * perPage, page * perPage)
-
-  const SortArrow = ({ col }: { col: typeof sortCol }) => (
-    sortCol === col
-      ? <span className="ml-1 text-indigo-400">{sortDir === 'asc' ? '↑' : '↓'}</span>
-      : <span className="ml-1 text-zinc-600">↕</span>
-  )
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
+  const currentPage = Math.min(page, totalPages)
+  const start = (currentPage - 1) * PER_PAGE
+  const paged = filtered.slice(start, start + PER_PAGE)
 
   const handleExport = () => {
     const csv = [
-      ['Timestamp', 'Request ID', 'Model', 'Provider', 'Fallback', 'Latency (ms)', 'Tokens', 'Cost ($)', 'Status'].join(','),
+      ['Timestamp', 'Request ID', 'Model', 'Provider', 'Fallback', 'Latency (ms)', 'Tokens', 'Cost ($)', 'Status'],
       ...filtered.map(l => [
         l.timestamp, l.request_id, l.model_requested || l.model_used, l.provider_used,
         l.fallback_triggered ? 'Yes' : 'No', l.latency_ms, l.total_tokens || 0,
-        (l.estimated_cost_usd || 0).toFixed(6), l.http_status
-      ].join(','))
-    ].join('\n')
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
+        (l.estimated_cost_usd || 0).toFixed(6), l.http_status,
+      ]),
+    ].map(row => row.map(csvCell).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url; a.download = `audit_log_${Date.now()}.csv`; a.click()
     URL.revokeObjectURL(url)
   }
 
+  const sortProps = (col: SortCol) => ({ active: sortCol === col, dir: sortDir, onSort: () => handleSort(col) })
+
   return (
-    <div className="finpoint-card p-5 space-y-4">
-      {/* ── Header ── */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Database className="w-4 h-4 text-emerald-400" />
-          <h3 className="text-sm font-semibold text-white">Request Audit Trail</h3>
-          <span className="text-[11px] text-zinc-500 font-mono-code">({filtered.length} records)</span>
+    <section aria-labelledby="requests-title">
+      <h2 id="requests-title" className="text-lg font-bold">Recent requests</h2>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Filter by result" className="flex rounded-md border border-line p-0.5">
+          {STATUS_FILTERS.map(({ id, label, test }) => (
+            <button
+              key={id}
+              onClick={() => { setFilterStatus(id); setPage(1) }}
+              aria-pressed={filterStatus === id}
+              className={`min-h-8 rounded-sm px-3 text-[13px] transition-colors ${
+                filterStatus === id ? 'bg-raised text-ink' : 'text-muted hover:text-ink'
+              }`}
+            >
+              {label} <span className="ml-1 text-muted tabular-nums">{matching.filter(test).length}</span>
+            </button>
+          ))}
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Provider filter */}
-          <div className="flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-zinc-500" />
-            <Dropdown
-              value={filterProvider}
-              onChange={val => { setFilterProvider(val); setPage(1) }}
-              options={[
-                { value: 'all', label: 'All Providers' },
-                ...providers.map(p => ({ value: p, label: p.charAt(0).toUpperCase() + p.slice(1) }))
-              ]}
-              variant="pill"
-              className="bg-[#1c1e26] border-white/[0.06] rounded-xl px-3 py-1.5"
-            />
-          </div>
-
-          {/* Status filter */}
-          <div className="flex items-center gap-0.5 bg-[#1c1e26] border border-white/[0.06] rounded-xl p-1">
-            {(['all', 'success', 'error'] as const).map(s => (
-              <button
-                key={s}
-                onClick={() => { setFilterStatus(s); setPage(1) }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  filterStatus === s
-                    ? s === 'success' ? 'bg-emerald-500/20 text-emerald-300'
-                      : s === 'error' ? 'bg-rose-500/20 text-rose-300'
-                      : 'bg-[#2e3040] text-white'
-                    : 'text-zinc-500 hover:text-zinc-300'
-                }`}
-              >
-                {s.charAt(0).toUpperCase() + s.slice(1)}
-              </button>
-            ))}
-          </div>
-
-          {/* Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-2 text-zinc-500" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={e => { setSearchTerm(e.target.value); setPage(1) }}
-              placeholder="Search requests..."
-              className="bg-[#1c1e26] border border-white/[0.06] focus:border-indigo-500/40 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none font-mono-code w-48"
-            />
-          </div>
-
-          {/* Export CSV */}
-          <button
-            onClick={handleExport}
-            title="Export filtered results as CSV"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1c1e26] border border-white/[0.06] text-zinc-400 hover:text-white text-xs font-medium transition-all hover:border-white/10 active:scale-95"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export
-          </button>
-        </div>
+        <Dropdown
+          label="Filter by provider"
+          value={filterProvider}
+          onChange={v => { setFilterProvider(v); setPage(1) }}
+          options={[{ value: 'all', label: 'All providers' }, ...providers.map(p => ({ value: p, label: providerName(p) }))]}
+        />
+        <input
+          type="search"
+          aria-label="Search requests"
+          value={searchTerm}
+          onChange={e => { setSearchTerm(e.target.value); setPage(1) }}
+          placeholder="Search ID, model or IP hash"
+          className="field w-full sm:w-64"
+        />
+        <button onClick={handleExport} disabled={filtered.length === 0} className="btn sm:ml-auto">
+          <Download className="size-4" /> Export CSV
+        </button>
       </div>
 
-      {/* ── Table ── */}
-      <div className="overflow-x-auto rounded-xl border border-white/[0.05]">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="border-b border-white/[0.05] text-zinc-500 bg-[#1c1e26]">
-              <th className="py-3 px-4 font-medium">Timestamp</th>
-              <th className="py-3 px-4 font-medium">Request ID</th>
-              <th className="py-3 px-4 font-medium">Model</th>
-              <th className="py-3 px-4 font-medium">Provider</th>
-              <th className="py-3 px-4 font-medium">Fallback</th>
-              <th className="py-3 px-4 font-medium cursor-pointer select-none hover:text-zinc-300 transition-colors" onClick={() => handleSort('latency')}>
-                Latency<SortArrow col="latency" />
-              </th>
-              <th className="py-3 px-4 font-medium cursor-pointer select-none hover:text-zinc-300 transition-colors" onClick={() => handleSort('tokens')}>
-                Tokens<SortArrow col="tokens" />
-              </th>
-              <th className="py-3 px-4 font-medium cursor-pointer select-none hover:text-zinc-300 transition-colors" onClick={() => handleSort('cost')}>
-                Cost<SortArrow col="cost" />
-              </th>
-              <th className="py-3 px-4 font-medium text-right">Status</th>
+      <div className="relative mt-4 overflow-x-auto">
+        <table className="w-full min-w-[60rem] text-left text-[13px]">
+          <thead className="border-b border-line whitespace-nowrap text-muted">
+            <tr>
+              <SortHeader label="Time" {...sortProps('timestamp')} />
+              <th scope="col" className="px-3 font-normal">Request</th>
+              <th scope="col" className="px-3 font-normal">Model asked for</th>
+              <th scope="col" className="px-3 font-normal">Route</th>
+              <SortHeader label="Response time" numeric {...sortProps('latency')} />
+              <SortHeader label="Tokens" numeric {...sortProps('tokens')} />
+              <SortHeader label="Cost" numeric {...sortProps('cost')} />
+              <th scope="col" className="px-3 text-right font-normal">Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/[0.04] font-mono-code">
+          <tbody className="divide-y divide-line/60">
             {paged.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-10 text-center text-zinc-600 text-xs font-sans-ui">
-                  No records match your filters.
+                <td colSpan={8} className="px-3 py-10 text-muted">
+                  {audits.length === 0 ? 'No requests yet.' : 'No requests match these filters.'}
                 </td>
               </tr>
             ) : (
-              paged.map((log, idx) => {
-                const isSuccess = log.http_status >= 200 && log.http_status < 300
-                return (
-                  <tr key={log.request_id || idx} className="hover:bg-white/[0.02] transition-colors group">
-                    <td className="py-3 px-4 text-zinc-500 whitespace-nowrap">
-                      {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : '—'}
-                    </td>
-                    <td className="py-3 px-4 font-medium text-zinc-200 whitespace-nowrap">
-                      {log.request_id ? log.request_id.slice(0, 13) + '…' : 'anon'}
-                    </td>
-                    <td className="py-3 px-4 text-zinc-300 whitespace-nowrap">
-                      {log.model_requested || log.model_used || 'default'}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${
-                        log.provider_used === 'groq'
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
-                          : 'bg-blue-500/10 text-blue-300 border-blue-500/20'
-                      }`}>
-                        {log.provider_used || '—'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {log.fallback_triggered ? (
-                        <span className="text-amber-300 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20">Triggered</span>
-                      ) : (
-                        <span className="text-zinc-600 text-[10px]">Direct</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-zinc-200 whitespace-nowrap">{log.latency_ms}ms</td>
-                    <td className="py-3 px-4 text-zinc-400 whitespace-nowrap">{(log.total_tokens || 0).toLocaleString()}</td>
-                    <td className="py-3 px-4 text-emerald-400 font-semibold whitespace-nowrap">
-                      ${(log.estimated_cost_usd || 0).toFixed(5)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                        isSuccess
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
-                          : 'bg-rose-500/10 text-rose-300 border-rose-500/20'
-                      }`}>
-                        {log.http_status || 200}
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })
+              paged.map((log, idx) => (
+                <tr key={log.request_id || idx} className="hover:bg-panel">
+                  <td className="px-3 py-3 whitespace-nowrap text-muted tabular-nums">
+                    {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : 'Unknown'}
+                  </td>
+                  <td className="px-3 py-3 font-mono text-xs whitespace-nowrap" title={log.request_id}>
+                    {log.request_id ? log.request_id.slice(0, 13) : 'None'}
+                  </td>
+                  <td className="px-3 py-3 whitespace-nowrap">{log.model_requested || log.model_used || 'Default'}</td>
+                  <td className="px-3 py-3">
+                    <Route log={log} />
+                  </td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">{log.latency_ms.toLocaleString()} ms</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{(log.total_tokens || 0).toLocaleString()}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">${(log.estimated_cost_usd || 0).toFixed(5)}</td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
+                    <span className={`mr-2 inline-block size-2 rounded-full ${isSuccess(log) ? 'bg-good' : 'bg-bad'}`} />
+                    {isSuccess(log) ? 'OK' : 'Failed'} {log.http_status}
+                  </td>
+                </tr>
+              ))
             )}
           </tbody>
         </table>
       </div>
 
-      {/* ── Pagination ── */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between pt-2">
-          <span className="text-xs text-zinc-500">
-            Page {page} of {totalPages} · {filtered.length} total records
+        <div className="mt-4 flex items-center justify-between gap-4">
+          <span className="text-[13px] text-muted tabular-nums">
+            {start + 1} to {start + paged.length} of {filtered.length}
           </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="px-3 py-1.5 rounded-lg bg-[#1c1e26] border border-white/[0.06] text-xs text-zinc-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-            >
-              ← Prev
-            </button>
-            {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-              const p = Math.max(1, Math.min(page - 2, totalPages - 4)) + i
-              return (
-                <button
-                  key={p}
-                  onClick={() => setPage(p)}
-                  className={`w-8 h-8 rounded-lg text-xs font-medium transition-all ${
-                    page === p
-                      ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                      : 'bg-[#1c1e26] border border-white/[0.06] text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {p}
-                </button>
-              )
-            })}
-            <button
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
-              className="px-3 py-1.5 rounded-lg bg-[#1c1e26] border border-white/[0.06] text-xs text-zinc-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-            >
-              Next →
-            </button>
+          <div className="flex gap-2">
+            <button onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} className="btn">Previous</button>
+            <button onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages} className="btn">Next</button>
           </div>
         </div>
       )}
-    </div>
+    </section>
   )
 }
+
+/** Providers in the order they were tried. The ones that failed are struck through. */
+const Route: React.FC<{ log: AuditEntry }> = ({ log }) => (
+  <>
+    <span className="flex flex-wrap items-center gap-x-2">
+      {!log.providers_tried?.length && <span className="text-muted">None tried</span>}
+      {(log.providers_tried ?? []).map((provider, i) => {
+        const answered = provider === log.provider_used
+        return (
+          <React.Fragment key={provider}>
+            {i > 0 && <span className="text-muted">then</span>}
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rounded-full" style={{ backgroundColor: answered ? providerColor(provider) : 'var(--color-line)' }} />
+              {answered ? providerName(provider) : <s className="text-muted">{providerName(provider)}<span className="sr-only"> (failed)</span></s>}
+            </span>
+          </React.Fragment>
+        )
+      })}
+      {/* Only the fallback was contacted: the providers before it were skipped by an open breaker. */}
+      {log.fallback_triggered && log.providers_tried?.length === 1 && <span className="text-muted">as fallback</span>}
+    </span>
+    {log.error && <span className="mt-1 block text-xs text-muted">{log.error}</span>}
+  </>
+)
