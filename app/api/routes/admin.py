@@ -38,8 +38,8 @@ async def get_admin_stats(
             state = await cb.get_state()
             failures_bytes = await redis.get(f"cb:{provider_name}:failures")
             opened_at_bytes = await redis.get(f"cb:{provider_name}:opened_at")
-            failures = int(failures_bytes.decode()) if failures_bytes else 0
-            opened_at = float(opened_at_bytes.decode()) if opened_at_bytes else None
+            failures = int(failures_bytes) if failures_bytes else 0
+            opened_at = float(opened_at_bytes) if opened_at_bytes else None
 
             circuit_breakers_data[provider_name] = {
                 "state": state.value,
@@ -55,10 +55,10 @@ async def get_admin_stats(
     cost_groq_bytes = await redis.get("cost:by_provider:groq")
     cost_gemini_bytes = await redis.get("cost:by_provider:gemini")
 
-    total_cost = round(float(cost_total_bytes.decode()), 6) if cost_total_bytes else 0.0
-    total_tokens = int(tokens_total_bytes.decode()) if tokens_total_bytes else 0
-    cost_groq = round(float(cost_groq_bytes.decode()), 6) if cost_groq_bytes else 0.0
-    cost_gemini = round(float(cost_gemini_bytes.decode()), 6) if cost_gemini_bytes else 0.0
+    total_cost = round(float(cost_total_bytes), 6) if cost_total_bytes else 0.0
+    total_tokens = int(tokens_total_bytes) if tokens_total_bytes else 0
+    cost_groq = round(float(cost_groq_bytes), 6) if cost_groq_bytes else 0.0
+    cost_gemini = round(float(cost_gemini_bytes), 6) if cost_gemini_bytes else 0.0
 
     # 3. Recent Audit Logs (up to 50)
     audit_raw = await redis.lrange("audit:requests", 0, 49)

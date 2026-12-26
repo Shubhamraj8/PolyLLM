@@ -172,6 +172,24 @@ async def test_api_admin_stats_endpoint(async_client):
 
 
 @pytest.mark.asyncio
+async def test_api_admin_stats_after_traffic(async_client, mock_groq_success):
+    """Counters exist in Redis only after a request, and come back as str (decode_responses=True)."""
+    headers = {"X-API-Key": "dev-key"}
+    body = {"model": "gpt-4", "messages": [{"role": "user", "content": "Hi"}]}
+    assert (
+        await async_client.post("/v1/chat/completions", json=body, headers=headers)
+    ).status_code == 200
+    await async_client.app.state.circuit_breakers["groq"].record_failure()
+
+    r = await async_client.get("/admin/stats", headers=headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["overview"]["total_requests_recorded"] == 1
+    assert data["overview"]["total_tokens"] == 15
+    assert data["circuit_breakers"]["groq"]["failure_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_api_models_endpoint(async_client):
     r = await async_client.get("/v1/models")
     assert r.status_code == 200
